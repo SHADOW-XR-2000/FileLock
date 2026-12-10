@@ -1,0 +1,103 @@
+name: Unpack archive
+
+# Upload update.zip (or updates/<anything>.zip) to the repo, e.g. via
+# "Add file -> Upload files" on github.com. This workflow unpacks it over the
+# repository, commits the result, deletes the archive and starts the APK build.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'update.zip'
+      - 'updates/*.zip'
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: 'Path of a .zip already in the repo'
+        default: 'update.zip'
+      mirror:
+        description: 'Delete repo files that are missing from the archive'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: unpack-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    env:
+      INPUT_ARCHIVE: ${{ inputs.archive }}
+      INPUT_MIRROR: ${{ inputs.mirror }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find archives
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            case "$INPUT_ARCHIVE" in
+              /*|*..*) echo "::error::Bad archive path: $INPUT_ARCHIVE"; exit 1 ;;
+            esac
+            case "$INPUT_ARCHIVE" in
+              *.zip) ;;
+              *) echo "::error::Not a .zip: $INPUT_ARCHIVE"; exit 1 ;;
+            esac
+            printf '%s\n' "$INPUT_ARCHIVE" > "$RUNNER_TEMP/archives.txt"
+          else
+            { ls update.zip updates/*.zip 2>/dev/null || true; } | sort > "$RUNNER_TEMP/archives.txt"
+          fi
+          echo "Archives to process:"; cat "$RUNNER_TEMP/archives.txt"
+
+      - name: Unpack
+        run: |
+          set -euo pipefail
+          while IFS= read -r z; do
+            [ -n "$z" ] || continue
+            [ -f "$z" ] || { echo "::error::Archive not found: $z"; exit 1; }
+            args=()
+            if [ "${INPUT_MIRROR:-false}" = "true" ]; then args+=(--mirror); fi
+            {
+              echo "### $z"
+              echo '```'
+              python3 -I .github/scripts/unpack.py "$z" --keep "$z" "${args[@]}"
+              echo '```'
+            } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            git rm -q -f --ignore-unmatch -- "$z"
+            rm -f -- "$z"
+          done < "$RUNNER_TEMP/archives.txt"
+
+      - name: Commit and push
+        id: commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          names="$(tr '\n' ' ' < "$RUNNER_TEMP/archives.txt" | sed 's/ *$//')"
+          git commit -q -m "Unpack ${names:-archive}"
+          for i in 1 2 3; do
+            git push && break
+            git pull --rebase --autostash
+          done
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # Pushes made with GITHUB_TOKEN do not trigger other workflows, so start the build explicitly.
+      - name: Start APK build
+        if: steps.commit.outputs.changed == 'true'
+        run: |
+          if [ -f .github/workflows/build.yml ]; then
+            gh workflow run build.yml --ref "$GITHUB_REF_NAME"
+          fi
