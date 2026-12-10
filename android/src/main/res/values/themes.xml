@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Светлая тема системы; интерфейс целиком рисует Compose. -->
+    <style name="Theme.FileLock" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
