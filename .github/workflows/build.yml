@@ -1,0 +1,73 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: Тесты шифрования
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew
+      - run: ./gradlew :core:test
+
+  android:
+    name: Android APK
+    needs: core-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew
+      - run: ./gradlew :android:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileLock-android-apk
+          path: android/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    needs: core-tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Портативная версия: папка с FileLock.exe, установка не нужна.
+      - run: ./gradlew :desktop:createDistributable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileLock-windows-portable
+          path: desktop/build/compose/binaries/main/app/FileLock
+          if-no-files-found: error
+
+      # Установщик MSI: нужен WiX на сборочной машине, поэтому шаг необязательный.
+      - name: Установщик MSI
+        continue-on-error: true
+        run: ./gradlew :desktop:packageMsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileLock-windows-msi
+          path: desktop/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: ignore
