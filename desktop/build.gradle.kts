@@ -33,9 +33,12 @@ compose.desktop {
             // Msi требует WiX на Windows. Портативная папка (createDistributable) не требует ничего.
             targetFormats(TargetFormat.Msi)
             packageName = "FileLock"
-            packageVersion = "1.0.0"
-            description = "Шифрование и расшифровка файлов по паролю"
+            packageVersion = "1.1.0"
+            // Только ASCII: jpackage на Windows записывает эти поля в ресурсы .exe
+            // и спотыкается о не-латинские символы (сборка падала с кодом 1).
+            description = "File encryption and decryption with a password"
             vendor = "FileLock"
+            copyright = "FileLock"
             // Плагин не определяет нужные модули JDK сам; полный набор надёжнее, хоть и крупнее.
             includeAllModules = true
 

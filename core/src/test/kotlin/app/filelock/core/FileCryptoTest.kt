@@ -70,10 +70,10 @@ class FileCryptoTest {
     @Test
     fun encryptedSizeMatchesFormat() {
         // заголовок + по 16 байт тега на каждый блок; пустой файл — всё равно один блок
-        assertEquals(Header.SIZE + 16, encrypt(ByteArray(0)).size)
-        assertEquals(Header.SIZE + 100 + 16, encrypt(ByteArray(100)).size)
-        assertEquals(Header.SIZE + 2 * chunk + 2 * 16, encrypt(ByteArray(2 * chunk)).size)
-        assertEquals(Header.SIZE + chunk + 1 + 2 * 16, encrypt(ByteArray(chunk + 1)).size)
+        assertEquals(Header.SIZE_V2 + 16, encrypt(ByteArray(0)).size)
+        assertEquals(Header.SIZE_V2 + 100 + 16, encrypt(ByteArray(100)).size)
+        assertEquals(Header.SIZE_V2 + 2 * chunk + 2 * 16, encrypt(ByteArray(2 * chunk)).size)
+        assertEquals(Header.SIZE_V2 + chunk + 1 + 2 * 16, encrypt(ByteArray(chunk + 1)).size)
     }
 
     @Test
@@ -107,7 +107,7 @@ class FileCryptoTest {
     fun flippedBitInAnyBlockIsDetected() {
         val enc = encrypt(randomBytes(3 * chunk + 5))
         // по одному биту в каждом блоке и в теге последнего
-        val positions = listOf(Header.SIZE, Header.SIZE + chunk + 16 + 7, Header.SIZE + 2 * (chunk + 16) + 100, enc.size - 1)
+        val positions = listOf(Header.SIZE_V2, Header.SIZE_V2 + chunk + 16 + 7, Header.SIZE_V2 + 2 * (chunk + 16) + 100, enc.size - 1)
         for (pos in positions) {
             val bad = enc.copyOf().also { it[pos] = (it[pos].toInt() xor 0x01).toByte() }
             assertThrows<FileCryptoException> { decrypt(bad) }
@@ -121,11 +121,11 @@ class FileCryptoTest {
         // отрезан хвост посередине блока, ровно по границе блока, вместе с последним блоком, вплоть до одного заголовка
         val cuts = listOf(
             full.size - 1,
-            Header.SIZE + 3 * blockLen,
-            Header.SIZE + 2 * blockLen,
-            Header.SIZE + blockLen,
-            Header.SIZE + 5,
-            Header.SIZE,
+            Header.SIZE_V2 + 3 * blockLen,
+            Header.SIZE_V2 + 2 * blockLen,
+            Header.SIZE_V2 + blockLen,
+            Header.SIZE_V2 + 5,
+            Header.SIZE_V2,
         )
         for (len in cuts) {
             assertThrows<FileCryptoException> { decrypt(full.copyOf(len)) }
@@ -136,8 +136,8 @@ class FileCryptoTest {
     fun truncationOnBlockBoundaryOfExactMultipleIsDetected() {
         val full = encrypt(randomBytes(2 * chunk))
         val blockLen = chunk + 16
-        assertEquals(Header.SIZE + 2 * blockLen, full.size)
-        assertThrows<FileCryptoException> { decrypt(full.copyOf(Header.SIZE + blockLen)) }
+        assertEquals(Header.SIZE_V2 + 2 * blockLen, full.size)
+        assertThrows<FileCryptoException> { decrypt(full.copyOf(Header.SIZE_V2 + blockLen)) }
     }
 
     @Test
@@ -145,10 +145,10 @@ class FileCryptoTest {
         val enc = encrypt(randomBytes(4 * chunk))
         val blockLen = chunk + 16
         val bad = enc.copyOf()
-        val b1 = enc.copyOfRange(Header.SIZE + blockLen, Header.SIZE + 2 * blockLen)
-        val b2 = enc.copyOfRange(Header.SIZE + 2 * blockLen, Header.SIZE + 3 * blockLen)
-        System.arraycopy(b2, 0, bad, Header.SIZE + blockLen, blockLen)
-        System.arraycopy(b1, 0, bad, Header.SIZE + 2 * blockLen, blockLen)
+        val b1 = enc.copyOfRange(Header.SIZE_V2 + blockLen, Header.SIZE_V2 + 2 * blockLen)
+        val b2 = enc.copyOfRange(Header.SIZE_V2 + 2 * blockLen, Header.SIZE_V2 + 3 * blockLen)
+        System.arraycopy(b2, 0, bad, Header.SIZE_V2 + blockLen, blockLen)
+        System.arraycopy(b1, 0, bad, Header.SIZE_V2 + 2 * blockLen, blockLen)
         assertThrows<FileCryptoException> { decrypt(bad) }
     }
 
@@ -162,11 +162,12 @@ class FileCryptoTest {
     fun headerTamperingIsDetected() {
         val enc = encrypt(randomBytes(2 * chunk))
         // Каждая правка оставляет поле в допустимых границах, так что работает именно проверка AAD:
-        // соль, префикс nonce, размер блока (4096 -> 4352), память KDF (1024 -> 1280 КиБ).
+        // соль Argon2, соль файла, префикс nonce, размер блока (4096 -> 4352), память KDF (1024 -> 1280 КиБ).
         val edits = mapOf(
-            "соль" to 20,
-            "nonce" to 33,
-            "chunkSize" to 41,
+            "соль Argon2" to 20,
+            "соль файла" to 35,
+            "nonce" to 50,
+            "chunkSize" to 57,
             "память KDF" to 8,
         )
         for ((name, pos) in edits) {
@@ -199,8 +200,10 @@ class FileCryptoTest {
 
     @Test
     fun newerFormatVersionIsReported() {
-        val enc = encrypt(randomBytes(10)).also { it[4] = 2 }
+        val enc = encrypt(randomBytes(10)).also { it[4] = 3 }
         assertThrows<UnsupportedVersionException> { decrypt(enc) }
+        val zero = encrypt(randomBytes(10)).also { it[4] = 0 }
+        assertThrows<UnsupportedVersionException> { decrypt(zero) }
     }
 
     @Test
